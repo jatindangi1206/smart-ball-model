@@ -23,6 +23,9 @@ from .ingest import ingest
 from .labels import add_labels
 from .splits import make_splits, save
 
+# Ball IDs like "1" must stay text, not become numbers.
+ID_COLS = {c: str for c in ("phone_id", "ball_id", "set", "label_ball")}
+
 
 def cmd_ingest(raw: list[str], data: Path) -> int:
     res = ingest([Path(r) for r in raw])
@@ -62,7 +65,7 @@ def _crop_one(args: tuple[str, str]) -> dict:
 
 
 def cmd_crop(data: Path, workers: int) -> int:
-    photos = pd.read_csv(data / "photos.csv")
+    photos = pd.read_csv(data / "photos.csv", dtype=ID_COLS)
     jobs = [(r.path, str(data / "crops" / r.phone_id / r.ball_id / r.set / f"angle{r.angle}.png"))
             for r in photos.itertuples()]
     with ProcessPoolExecutor(max_workers=workers) as ex:
@@ -76,7 +79,7 @@ def cmd_crop(data: Path, workers: int) -> int:
 
 
 def cmd_splits(data: Path, out: Path, seed: int) -> int:
-    labelled = pd.read_csv(data / "sets.csv")
+    labelled = pd.read_csv(data / "sets.csv", dtype=ID_COLS)
     s = make_splits(labelled, seed=seed)
     save(s, out)
     print(f"{s['scheme']}: {len(s['folds'])} folds · locked test {len(s['locked_test'])} · "

@@ -31,3 +31,17 @@ def test_grouped_kfold_at_scale():
     s["folds"][0]["train"].append(s["folds"][0]["test"][0])
     with pytest.raises(AssertionError):
         check_no_leak(s)
+
+
+def test_numeric_ball_ids_stay_text(tmp_path):
+    """Real exports use Ball IDs like "1" and "2"; the CLI must not turn them into numbers."""
+    from tests.conftest import write_set, write_status
+    from ballmodel.cli import main
+    phone = tmp_path / "raw" / "phone-BBBBBB"
+    write_status(phone, "1", "White", "Retired", 2, 0, "Surface damage")
+    write_set(phone, "1", 1, 0, color="White", seed=1)
+    write_set(phone, "1", 2, 0, color="White", seed=2)
+    data = tmp_path / "data"
+    assert main(["all", "--raw", str(tmp_path / "raw"), "--data", str(data),
+                 "--splits-out", str(tmp_path / "s.json"), "--workers", "1"]) == 0
+    assert (data / "crops" / "phone-BBBBBB" / "1" / "over2_ball0" / "angle4.png").exists()

@@ -39,6 +39,9 @@ STORE_SIZE = 512              # crops stored on disk at this size (PNG, lossless
 MODEL_SIZE = 224              # default model input; ablate 224 / 288
 
 # Circle search: radius as a share of the image width, around the guide circle.
-BALL_RADIUS_MIN = 0.10
-BALL_RADIUS_MAX = 0.30
+# Tuned on ball 1 (48 field photos): the ball radius was 0.15 to 0.21 of the width.
+BALL_RADIUS_MIN = 0.13
+BALL_RADIUS_MAX = 0.25
+BALL_MAX_OFFSET = 0.30        # ball centre at most this share of the width from the frame centre
+HOUGH_PARAM2 = 20             # Hough accumulator threshold (lower = more candidates)
 HOUGH_WORK_WIDTH = 512        # circle detection runs on a copy this wide

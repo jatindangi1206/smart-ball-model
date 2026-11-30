@@ -91,26 +91,70 @@ def guide_ball(w: int, h: int) -> Ball:
     return Ball(w / 2, h / 2, config.GUIDE_FRACTION * w / 2, "guide")
 
 
+def _work_copy(img: Image.Image) -> tuple[np.ndarray, float]:
+    """RGB copy HOUGH_WORK_WIDTH wide, and its scale."""
+    s = config.HOUGH_WORK_WIDTH / img.width
+    a = cv2.resize(np.asarray(img), (config.HOUGH_WORK_WIDTH, round(img.height * s)), interpolation=cv2.INTER_AREA)
+    return a, s
+
+
 def find_ball(img: Image.Image) -> Ball:
-    """Strongest circle of plausible size near the centre, else the guide circle."""
+    """Find the ball; fall back to the app's guide circle.
+
+    1. Hough circles of plausible size (BALL_RADIUS_MIN..MAX of the width) near the centre.
+    2. Pick the candidate whose inside differs most in colour (Lab) from a ring just outside it.
+       Grass and soil make many faint ghost circles; the real ball stands out from its background.
+    3. Refine the radius to the strongest edge across the circle.
+    Checked by eye on ball 1 (48 field photos): centre right on all, radius up to ~20% large on a few.
+    """
     w, h = img.size
-    scale = config.HOUGH_WORK_WIDTH / w
-    gray = cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2GRAY)
-    small = cv2.resize(gray, (config.HOUGH_WORK_WIDTH, round(h * scale)), interpolation=cv2.INTER_AREA)
-    small = cv2.medianBlur(small, 5)
+    rgb, s = _work_copy(img)
     ww = config.HOUGH_WORK_WIDTH
+    gray = cv2.medianBlur(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY), 5)
     circles = cv2.HoughCircles(
-        small, cv2.HOUGH_GRADIENT, dp=1.2, minDist=ww,
-        param1=100, param2=30,
+        gray, cv2.HOUGH_GRADIENT, dp=1.2, minDist=ww / 16,
+        param1=100, param2=config.HOUGH_PARAM2,
         minRadius=round(config.BALL_RADIUS_MIN * ww), maxRadius=round(config.BALL_RADIUS_MAX * ww),
     )
     if circles is None:
         return guide_ball(w, h)
-    for cx, cy, r in circles[0]:  # strongest first
-        # Must sit roughly where the guide circle is: the user aims the ball there.
-        if abs(cx - ww / 2) < 0.3 * ww and abs(cy - small.shape[0] / 2) < 0.3 * ww:
-            return Ball(float(cx) / scale, float(cy) / scale, float(r) / scale, "hough")
-    return guide_ball(w, h)
+
+    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+    H, W = gray.shape
+    yy, xx = np.mgrid[:H, :W]
+    best = None
+    for cx, cy, r in circles[0][:30]:
+        if abs(cx - W / 2) > config.BALL_MAX_OFFSET * W or abs(cy - H / 2) > config.BALL_MAX_OFFSET * W:
+            continue
+        d2 = (xx - cx) ** 2 + (yy - cy) ** 2
+        inside = lab[d2 < (0.85 * r) ** 2]
+        ring = lab[(d2 > (1.1 * r) ** 2) & (d2 < (1.35 * r) ** 2)]
+        if len(inside) < 50 or len(ring) < 50:
+            continue
+        score = float(np.linalg.norm(inside.mean(0) - ring.mean(0)))
+        if best is None or score > best[0]:
+            best = (score, float(cx), float(cy), float(r))
+    if best is None:
+        return guide_ball(w, h)
+    _, cx, cy, r = best
+    r = _refine_radius(lab[..., 0], cx, cy, r)
+    return Ball(cx / s, cy / s, r / s, "hough")
+
+
+def _refine_radius(L: np.ndarray, cx: float, cy: float, r: float) -> float:
+    """Radius (0.6r..1.15r) with the strongest median edge across the circle."""
+    L = cv2.GaussianBlur(L, (5, 5), 0)
+    gx, gy = cv2.Sobel(L, cv2.CV_32F, 1, 0), cv2.Sobel(L, cv2.CV_32F, 0, 1)
+    th = np.linspace(0, 2 * np.pi, 180, endpoint=False)
+    ct, st = np.cos(th), np.sin(th)
+    best_v, best_r = -1.0, r
+    for rr in np.arange(0.6 * r, 1.15 * r, 0.5):
+        x = np.clip(np.round(cx + rr * ct).astype(int), 0, L.shape[1] - 1)
+        y = np.clip(np.round(cy + rr * st).astype(int), 0, L.shape[0] - 1)
+        v = float(np.median(np.abs(gx[y, x] * ct + gy[y, x] * st)))
+        if v > best_v:
+            best_v, best_r = v, float(rr)
+    return best_r
 
 
 # ------------------------------------------------------------------- crop
