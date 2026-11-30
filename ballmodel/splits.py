@@ -5,7 +5,8 @@
 
 Rules:
 - Censored balls (end unknown) may train, never test (no true label to score).
-- Hand-held sets (R-001-H) never train. They join the test side of their rig ball's fold.
+- Hand-held sets (R-001-H) follow their rig ball: same fold side, train and test.
+  Eval scores them apart from rig sets: hand-held is the number that matches real users.
 - Grey-card sets are never in a split.
 The split file is written to reports/ and committed with the results.
 """
@@ -71,10 +72,10 @@ def check_no_leak(splits: dict) -> None:
 
 
 def rows_for(labelled: pd.DataFrame, balls: list[str], side: str) -> pd.DataFrame:
-    """Rows of a fold side. Train = rig sets only; test = rig + hand-held sets of those balls."""
+    """Rows of a fold side: rig + hand-held sets of those balls. `side` is kept for clarity."""
+    assert side in ("train", "test")
     sel = labelled["label_ball"].isin(balls)
-    roles = ["rig"] if side == "train" else ["rig", "handheld"]
-    return labelled[sel & labelled["role"].isin(roles)]
+    return labelled[sel & labelled["role"].isin(["rig", "handheld"])]
 
 
 def save(splits: dict, path: str | Path) -> None:

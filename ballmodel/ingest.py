@@ -235,7 +235,7 @@ def ingest(raw_roots: list[Path]) -> IngestResult:
 
 
 def ball_role(ball_id: str) -> str:
-    """rig (training), handheld (test only), greycard (colour reference)."""
+    """rig, handheld (both train and test; scored separately), greycard (colour reference)."""
     if ball_id.startswith(config.GREY_CARD_PREFIX):
         return "greycard"
     if ball_id.endswith(config.HANDHELD_SUFFIX):

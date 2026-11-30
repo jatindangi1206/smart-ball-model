@@ -46,5 +46,6 @@ Put extracted export ZIPs (folders that hold `phone-XXXXXX/`) anywhere under `da
 3. **Labels.** `deliveries_left = end_delivery - delivery` only for balls retired for wear.
    Active balls and "Fixed limit reached" are censored (lower bound only). Train only, never test.
 4. **Special Ball IDs.** `GREY*` = grey card (no split). `<id>-H` = hand-held sets of a rig
-   ball: test only, labelled from the rig ball.
+   ball (shoot in the collector app under that ID). They take the rig ball's label and fold,
+   train and test, and are scored separately: the hand-held score is the one that matches users.
 5. Report per-ball results, 95% bootstrap CI over balls, baseline always shown.

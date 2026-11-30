@@ -14,8 +14,10 @@ def test_lobo_on_fixture(raw):
     assert sorted(f["test"][0] for f in s["folds"]) == ["R-001", "R-004"]   # end known only
     assert set(s["censored_train_only"]) == {"W-002", "R-003"}
     f = next(f for f in s["folds"] if f["test"] == ["R-001"])
+    assert "R-001-H" in rows_for(lab, f["test"], "test")["ball_id"].values    # follows its rig ball
     assert "R-001-H" not in rows_for(lab, f["train"], "train")["ball_id"].values
-    assert "R-001-H" in rows_for(lab, f["test"], "test")["ball_id"].values
+    other = next(f for f in s["folds"] if f["test"] == ["R-004"])
+    assert "R-001-H" in rows_for(lab, other["train"], "train")["ball_id"].values
 
 
 def test_grouped_kfold_at_scale():

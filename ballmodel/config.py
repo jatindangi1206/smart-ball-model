@@ -31,7 +31,7 @@ CENSORED_REASONS = ("Fixed limit reached",)
 
 # Special Ball IDs (DECISION 7 and framework v2 section 5)
 GREY_CARD_PREFIX = "GREY"     # grey-card reference sets
-HANDHELD_SUFFIX = "-H"        # hand-held test sets of a rig ball, e.g. R-001-H
+HANDHELD_SUFFIX = "-H"        # hand-held sets of a rig ball, e.g. R-001-H (train + test)
 
 # --- Crop (DECISION 11) ---
 CROP_MARGIN = 0.10            # square side = ball diameter * (1 + 2 * margin)
