@@ -45,3 +45,14 @@ BALL_RADIUS_MAX = 0.25
 BALL_MAX_OFFSET = 0.30        # ball centre at most this share of the width from the frame centre
 HOUGH_PARAM2 = 20             # Hough accumulator threshold (lower = more candidates)
 HOUGH_WORK_WIDTH = 512        # circle detection runs on a copy this wide
+
+# --- Background mask (anti-leak). Field photos have grass, soil, hands behind the ball;
+# the model must not learn life from the background.
+BG_MASK = True                # model_input() greys out everything outside the ball circle
+MASK_WORK_SIZE = 256          # GrabCut runs on a copy this size
+MASK_R_MIN = 0.55             # GrabCut circle is kept only if: radius in this share of the Hough radius,
+MASK_R_MAX = 1.08
+MASK_MAX_SHIFT = 0.45         # centre within this share of the Hough radius,
+MASK_MIN_FILL = 0.70          # and ball region >= this share of the circle area (round)
+MASK_FEATHER = 2.0            # soft edge, px at STORE_SIZE
+MASK_FILL = (124, 116, 104)   # ImageNet mean: neutral for pretrained backbones

@@ -53,7 +53,7 @@ def _crop_one(args: tuple[str, str]) -> dict:
     src, dst = args
     upload = ballcrop.to_app_upload(src)
     img = ballcrop.decode_upload(upload)
-    ball = ballcrop.find_ball(img)
+    ball = ballcrop.locate_ball(img)
     crop = ballcrop.crop_ball(img, ball, config.STORE_SIZE)
     Path(dst).parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(crop).save(dst, "PNG")
