@@ -6,6 +6,7 @@ Steps:
     ingest   raw exports -> data/sets.csv (with labels), balls.csv, photos.csv, issues.csv
     crop     photos -> data/crops/**.png (STORE_SIZE) + data/crops.csv (ball circle, QC numbers)
     splits   data/sets.csv -> reports/splits.json
+    leaktest can the background alone predict life? -> reports/leaktest.json (run after crop)
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from pathlib import Path
 import pandas as pd
 from PIL import Image
 
-from . import ballcrop, config, qc
+from . import ballcrop, config, leaktest, qc
 from .ingest import ingest
 from .labels import add_labels
 from .splits import make_splits, save
@@ -53,7 +54,7 @@ def _crop_one(args: tuple[str, str]) -> dict:
     src, dst = args
     upload = ballcrop.to_app_upload(src)
     img = ballcrop.decode_upload(upload)
-    ball = ballcrop.find_ball(img)
+    ball = ballcrop.locate_ball(img)
     crop = ballcrop.crop_ball(img, ball, config.STORE_SIZE)
     Path(dst).parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(crop).save(dst, "PNG")
@@ -87,6 +88,19 @@ def cmd_splits(data: Path, out: Path, seed: int) -> int:
     return 0
 
 
+def cmd_leaktest(data: Path, out: Path) -> int:
+    res = leaktest.run(data)
+    leaktest.save(res, out)
+    if "background" in res:
+        b, k = res["background"], res["ball"]
+        print(f"{res['status']} · by {res['group_by']} · sets {res['n_sets']} · "
+              f"background MAE {b['mae']:.1f} (mean-only {b['baseline_mae']:.1f}, p {b['p']:.3f}) · "
+              f"ball MAE {k['mae']:.1f} (p {k['p']:.3f}) -> {out}")
+    else:
+        print(res["status"])
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="ballmodel")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -98,6 +112,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--data", type=Path, default=Path("data"))
     s = sub.add_parser("splits")
     s.add_argument("--data", type=Path, default=Path("data"))
+    s = sub.add_parser("leaktest")
+    s.add_argument("--data", type=Path, default=Path("data"))
+    s.add_argument("--out", type=Path, default=Path("reports/leaktest.json"))
     for s in sub.choices.values():
         s.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
         s.add_argument("--splits-out", type=Path, default=Path("reports/splits.json"))
@@ -108,6 +125,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_ingest(a.raw, a.data)
     if a.cmd == "crop":
         return cmd_crop(a.data, a.workers)
+    if a.cmd == "leaktest":
+        return cmd_leaktest(a.data, a.out)
     if a.cmd == "splits":
         return cmd_splits(a.data, a.splits_out, a.seed)
     return cmd_ingest(a.raw, a.data) or cmd_crop(a.data, a.workers) or cmd_splits(a.data, a.splits_out, a.seed)

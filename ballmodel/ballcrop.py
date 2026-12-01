@@ -9,9 +9,11 @@ of upload, and from there both paths run the same code:
 
 prepare():
     1. decode, apply EXIF rotation, convert the embedded colour profile (Display P3) to sRGB
-    2. find the ball (circle detection near the guide circle; fallback = the guide circle)
+    2. find the ball: Hough circle near the guide circle, then a tight fit with GrabCut
+       (a colour key that learns the ball and background palettes); fallback = guide circle
     3. crop a square around the ball + margin (edges replicated if the square leaves the frame)
-    4. resize to the model size (INTER_AREA)
+    4. grey out everything outside the ball circle (anti background leak)
+    5. resize to the model size (INTER_AREA)
 
 Everything here is deterministic: same bytes in, same pixels out.
 """
@@ -35,7 +37,7 @@ class Ball:
     cx: float       # centre and radius in pixels of the decoded upload
     cy: float
     r: float
-    method: str     # "hough" or "guide"
+    method: str     # "grabcut" (tight), "hough" (loose) or "guide" (not found)
 
 
 # ------------------------------------------------------------------ decoding
@@ -174,20 +176,89 @@ def crop_ball(img: Image.Image, ball: Ball, size: int, margin: float = config.CR
     return np.ascontiguousarray(cv2.resize(sq, (size, size), interpolation=interp))
 
 
-def mask_background(crop: np.ndarray, margin: float = config.CROP_MARGIN, fill: int = 0) -> np.ndarray:
-    """Optional (ablation): set pixels outside the ball circle to `fill`."""
+def fit_ball_in_crop(crop: np.ndarray, margin: float = config.CROP_MARGIN) -> tuple[float, float, float, np.ndarray] | None:
+    """Tight circle of the ball inside a crop: (cx, cy, r, region) in crop pixels, or None.
+
+    GrabCut = a colour key that learns its own palette: one colour model (GMM) for the ball,
+    one for the background, seeded by the Hough circle. Then a circle is fitted around the
+    ball region, so a hand or shadow that cuts the region does not shrink the circle.
+    Deterministic (fixed RNG seed). None = no believable ball region; keep the Hough circle.
+    """
     s = crop.shape[0]
-    r = s / (2 * (1 + 2 * margin))
+    r0 = s / (2 * (1 + 2 * margin))
+    ws = config.MASK_WORK_SIZE
+    k = ws / s
+    small = cv2.resize(crop, (ws, ws), interpolation=cv2.INTER_AREA)
+    yy, xx = np.mgrid[:ws, :ws]
+    d = np.sqrt((xx - ws / 2 + 0.5) ** 2 + (yy - ws / 2 + 0.5) ** 2) / (r0 * k)
+    seed = np.full((ws, ws), cv2.GC_PR_BGD, np.uint8)
+    seed[d < 1.10] = cv2.GC_PR_FGD
+    seed[d < 0.40] = cv2.GC_FGD
+    seed[d > 1.18] = cv2.GC_BGD
+    cv2.setRNGSeed(0)
+    try:
+        cv2.grabCut(cv2.cvtColor(small, cv2.COLOR_RGB2BGR), seed, None,
+                    np.zeros((1, 65), np.float64), np.zeros((1, 65), np.float64), 4, cv2.GC_INIT_WITH_MASK)
+    except cv2.error:
+        return None
+    fg = np.isin(seed, (cv2.GC_FGD, cv2.GC_PR_FGD)).astype(np.uint8)
+    n, lab, _, _ = cv2.connectedComponentsWithStats(fg)
+    keep = lab[ws // 2, ws // 2]
+    if n < 2 or keep == 0:
+        return None
+    blob = (lab == keep).astype(np.uint8)
+    pts = cv2.findContours(blob, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0][0]
+    (cx, cy), r = cv2.minEnclosingCircle(cv2.convexHull(pts))
+    ok = (config.MASK_R_MIN * r0 * k <= r <= config.MASK_R_MAX * r0 * k
+          and np.hypot(cx - ws / 2, cy - ws / 2) <= config.MASK_MAX_SHIFT * r0 * k
+          and blob.sum() >= config.MASK_MIN_FILL * np.pi * r * r)      # round enough
+    if not ok:
+        return None
+    return cx / k, cy / k, r / k, cv2.resize(blob, (s, s), interpolation=cv2.INTER_NEAREST).astype(bool)
+
+
+def refine_ball(img: Image.Image, ball: Ball) -> Ball:
+    """Hough circle -> tight circle (GrabCut fit), in upload pixels. Unchanged if the fit fails."""
+    if ball.method != "hough":
+        return ball
+    s = config.STORE_SIZE
+    fit = fit_ball_in_crop(crop_ball(img, ball, s))
+    if fit is None:
+        return ball
+    cx, cy, r, _ = fit
+    scale = 2 * ball.r * (1 + 2 * config.CROP_MARGIN) / s      # crop px -> upload px
+    return Ball(ball.cx + (cx - s / 2) * scale, ball.cy + (cy - s / 2) * scale, r * scale, "grabcut")
+
+
+def locate_ball(img: Image.Image) -> Ball:
+    """Hough + GrabCut refine. Training and serving both use this."""
+    return refine_ball(img, find_ball(img))
+
+
+def mask_background(crop: np.ndarray, cx: float, cy: float, r: float,
+                    fill: tuple[int, int, int] = config.MASK_FILL,
+                    feather: float = config.MASK_FEATHER) -> np.ndarray:
+    """Pixels outside the circle -> fill colour, with a soft edge `feather` px wide."""
+    s = crop.shape[0]
     yy, xx = np.mgrid[:s, :s]
-    out = crop.copy()
-    out[(xx - s / 2 + 0.5) ** 2 + (yy - s / 2 + 0.5) ** 2 > r * r] = fill
-    return out
+    d = np.sqrt((xx - cx + 0.5) ** 2 + (yy - cy + 0.5) ** 2)
+    a = np.clip((r - d) / max(feather, 1e-6) + 0.5, 0, 1)[..., None]
+    out = crop.astype(np.float32) * a + np.array(fill, np.float32) * (1 - a)
+    return np.round(out).astype(np.uint8)
+
+
+def model_input(crop: np.ndarray, size: int = config.MODEL_SIZE, mask: bool = config.BG_MASK) -> np.ndarray:
+    """Stored crop (STORE_SIZE, ball centred) -> model input. Training AND serving go through here."""
+    if mask:
+        s = crop.shape[0]
+        crop = mask_background(crop, s / 2, s / 2, s / (2 * (1 + 2 * config.CROP_MARGIN)))
+    return to_model_size(crop, size)
 
 
 # ------------------------------------------------------------ entry points
 
 def to_model_size(crop: np.ndarray, size: int) -> np.ndarray:
-    """Stored crop (STORE_SIZE) -> model input. Training reads stored crops through this."""
+    """Plain resize, no mask. Use model_input() for the model."""
     if crop.shape[0] == size:
         return crop
     return np.ascontiguousarray(cv2.resize(crop, (size, size), interpolation=cv2.INTER_AREA))
@@ -200,8 +271,8 @@ def prepare(upload: bytes, size: int = config.MODEL_SIZE) -> tuple[np.ndarray, B
     as training does from the stored crops.
     """
     img = decode_upload(upload)
-    ball = find_ball(img)
-    return to_model_size(crop_ball(img, ball, config.STORE_SIZE), size), ball
+    ball = locate_ball(img)
+    return model_input(crop_ball(img, ball, config.STORE_SIZE), size), ball
 
 
 def prepare_rig_photo(path: str | Path, size: int = config.MODEL_SIZE) -> tuple[np.ndarray, Ball]:
