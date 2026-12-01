@@ -50,3 +50,10 @@ def test_features_ring_ignores_ball():
     inner, ring = leaktest._regions(config.STORE_SIZE)
     other = crop.copy(); other[inner] = 255                               # change only the ball
     assert np.allclose(leaktest.features(crop, ring), leaktest.features(other, ring))
+
+
+def test_constant_train_feature_does_not_blow_up():
+    X, y, g = _fake(12, 12, leak=False)
+    X[:, 1] = 0; X[0, 1] = 5                                             # nonzero only in one test row
+    s = leaktest.score(X, y, g, n_perm=20)
+    assert s["mae"] < 3 * s["baseline_mae"]

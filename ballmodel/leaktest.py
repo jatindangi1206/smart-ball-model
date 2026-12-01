@@ -27,7 +27,7 @@ from . import config
 
 MIN_BALLS = 3
 N_PERM = 500
-ALPHA = 1.0
+ALPHA = 10.0                  # strong ridge: few sets, many features
 
 
 def _regions(size: int) -> tuple[np.ndarray, np.ndarray]:
@@ -51,12 +51,14 @@ def _ridge_cv(X: np.ndarray, y: np.ndarray, groups: np.ndarray) -> float:
     err = np.empty_like(y)
     for g in np.unique(groups):
         te = groups == g
-        mu, sd = X[~te].mean(0), X[~te].std(0) + 1e-9
-        A = (X[~te] - mu) / sd
+        mu, sd = X[~te].mean(0), X[~te].std(0)
+        sd[sd < 1e-6] = np.inf          # feature constant on train -> ignore it
+        z = lambda M: np.clip((M - mu) / sd, -3, 3)   # clip: one odd set must not dominate
+        A = z(X[~te])
         A1 = np.c_[A, np.ones(len(A))]
         reg = ALPHA * np.eye(A1.shape[1]); reg[-1, -1] = 0
         w = np.linalg.solve(A1.T @ A1 + reg, A1.T @ y[~te])
-        err[te] = np.c_[(X[te] - mu) / sd, np.ones(te.sum())] @ w - y[te]
+        err[te] = np.c_[z(X[te]), np.ones(te.sum())] @ w - y[te]
     return float(np.abs(err).mean())
 
 
